@@ -1,0 +1,334 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><script type="text/javascript">var _sf_startpt=(new Date()).getTime()</script><script async src="https://www.googletagmanager.com/gtag/js?id=G-TE4SWRGR9E"></script><script>window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+
+gtag('config', 'G-TE4SWRGR9E');
+</script><title>Getting Started with x402 Payments in Node.js | www.thecodebarbarian.com</title><meta name="viewport" content="width=device-width, initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet" type="text/css"><link href="/style/style.css" rel="stylesheet" type="text/css"><link href="/style/github.css" rel="stylesheet" type="text/css"><meta property="og:title" content="Getting Started with x402 Payments in Node.js"><meta property="og:url" content="http://www.thecodebarbarian.com/x402-in-nodejs"><meta property="og:image" content="/images/x402-nodejs.webp"><meta property="og:site_name" content="The Code Barbarian"><meta property="description" content="x402 finally gives HTTP 402 Payment Required a real use: paying for API requests with stablecoins. Here's how to build an x402 server and client with vanilla Node.js, paying in USDC on the Base Sepolia testnet."><meta name="twitter:image" content="/images/x402-nodejs.webp"><meta name="twitter:card" content="summary_large_image"></head><body><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="/"><img class="site-logo" src="/images/Barbarian_Head.png" alt=""><span class="site-name">The Code Barbarian</span></a><nav class="site-nav"><a class="site-nav-link" href="/">Home</a><a class="site-nav-link" href="/posts.html">All posts</a></nav></div></header><main class="site-main"><div class="post-layout"><article class="post"><header class="post-header"><p class="post-meta"><span>November 25, 2026</span><span aria-hidden="true">|</span><span>Node.js</span></p><h1 class="post-title">Getting Started with x402 Payments in Node.js</h1><p class="post-byline">by Valeri Karpov</p></header><script type="text/javascript" src="/js/native.js"></script><div><script src="//m.servedby-buysellads.com/monetization.js" type="text/javascript"></script>
+
+<div class="native-banner"></div>
+</div><script async type="text/javascript" src="//cdn.carbonads.com/carbon.js?serve=CKYI5K3Y&placement=thecodebarbariancom" id="_carbonads_js"></script><div class="prose"><p><a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/402">HTTP 402 Payment Required</a> has been part of HTTP since 1997, but using HTTP 402 for payments has never gone mainstream.
+Part of the reason why: payment processing costs are too high, settlement too slow, risk of chargeback is too high.
+Stripe credit card processing has a $0.50 minimum; most people would not pay $0.50 to load a web page.
+And even if they did, credit card processing would eat up most of the revenue,</p>
+<p><a href="https://www.x402.org/">x402</a> is an open protocol primarily created by Coinbase that finally provides a mechanism to pay for HTTP 402 paywalled resources: the server responds with a 402 that says how much a request costs, the client signs a stablecoin payment, and the client retries the request with the payment attached.
+No accounts, no API keys, no credit card forms.
+Stablecoins enable fast irrevocable settlement for payments as small as $0.01, which makes x402 a good fit for AI agents paying for API calls on their own.</p>
+<p>In this blog post, I&#39;ll build a minimal x402 server using Node&#39;s built-in <code>http</code> module, and a client that pays the server in USDC on the Base Sepolia testnet.
+Payments are all on a testnet, so no real funds transferred.
+The server has no npm dependencies at all, and the client only needs <a href="https://viem.sh/">viem</a> (TypeScript client for Ethereum) for signing.</p>
+<p>Here&#39;s the full flow that this post builds up to.</p>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 640" width="100%" role="img" aria-labelledby="x402-flow-title x402-flow-desc" id="x402-flow" style="display:block;height:auto;margin:0 0 20px">
+  <title id="x402-flow-title">x402 payment flow</title>
+  <desc id="x402-flow-desc">The client requests GET /joke and gets a 402 with a PAYMENT-REQUIRED header. The client signs an EIP-3009 transfer authorization offline, then retries with a PAYMENT-SIGNATURE header. The server POSTs the payment to the facilitator's /settle endpoint, the facilitator calls transferWithAuthorization on the USDC contract and pays gas, then returns the transaction hash. The server responds 200 with the joke and a PAYMENT-RESPONSE header.</desc>
+  <defs>
+    <marker id="x402-flow-arrow-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#121519"/>
+    </marker>
+    <marker id="x402-flow-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#1c5d6e"/>
+    </marker>
+    <marker id="x402-flow-arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#586170"/>
+    </marker>
+    <style>
+      #x402-flow .sans { font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      #x402-flow .mono { font-family: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace; }
+      #x402-flow .actor { font-size: 15px; font-weight: 600; fill: #121519; }
+      #x402-flow .actor-sub { font-size: 12px; fill: #586170; }
+      #x402-flow .label { font-size: 13px; fill: #121519; }
+      #x402-flow .label-accent { font-size: 13px; fill: #1c5d6e; font-weight: 500; }
+      #x402-flow .label-muted { font-size: 13px; fill: #586170; }
+      #x402-flow .header { font-size: 11px; fill: #586170; }
+      #x402-flow .lifeline { stroke: #e2e5ea; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      #x402-flow .req { stroke: #121519; stroke-width: 1.5; fill: none; }
+      #x402-flow .pay { stroke: #1c5d6e; stroke-width: 1.75; fill: none; }
+      #x402-flow .res { stroke: #586170; stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="799" height="639" rx="8" fill="#ffffff" stroke="#e2e5ea"/>
+  <line class="lifeline" x1="100" y1="76" x2="100" y2="616"/>
+  <line class="lifeline" x1="300" y1="76" x2="300" y2="616"/>
+  <line class="lifeline" x1="500" y1="76" x2="500" y2="616"/>
+  <line class="lifeline" x1="700" y1="76" x2="700" y2="616"/>
+  <g text-anchor="middle">
+    <rect x="25" y="20" width="150" height="56" rx="8" fill="#f2f4f7" stroke="#e2e5ea"/>
+    <text class="sans actor" x="100" y="44">Client</text>
+    <text class="sans actor-sub" x="100" y="63">client.js + viem</text>
+    <rect x="225" y="20" width="150" height="56" rx="8" fill="#f2f4f7" stroke="#e2e5ea"/>
+    <text class="sans actor" x="300" y="44">Server</text>
+    <text class="sans actor-sub" x="300" y="63">server.js</text>
+    <rect x="425" y="20" width="150" height="56" rx="8" fill="#f2f4f7" stroke="#e2e5ea"/>
+    <text class="sans actor" x="500" y="44">Facilitator</text>
+    <text class="sans actor-sub" x="500" y="63">x402.org/facilitator</text>
+    <rect x="625" y="20" width="150" height="56" rx="8" fill="#f2f4f7" stroke="#e2e5ea"/>
+    <text class="sans actor" x="700" y="44">USDC contract</text>
+    <text class="sans actor-sub" x="700" y="63">Base Sepolia</text>
+  </g>
+  <g text-anchor="middle">
+    <line class="req" x1="100" y1="122" x2="298" y2="122" marker-end="url(#x402-flow-arrow-ink)"/>
+    <text class="mono label" x="200" y="112">GET /joke</text>
+    <line class="res" x1="300" y1="184" x2="102" y2="184" marker-end="url(#x402-flow-arrow-muted)"/>
+    <text class="mono label-muted" x="200" y="160">402 Payment Required</text>
+    <text class="mono header" x="200" y="175">PAYMENT-REQUIRED</text>
+    <rect x="20" y="208" width="160" height="52" rx="8" fill="#e4eef1" stroke="#1c5d6e" stroke-width="1"/>
+    <text class="sans label-accent" x="100" y="230">Sign USDC transfer</text>
+    <text class="sans header" x="100" y="248" style="fill:#1c5d6e">EIP-3009, offline, no gas</text>
+    <line class="pay" x1="100" y1="306" x2="298" y2="306" marker-end="url(#x402-flow-arrow-accent)"/>
+    <text class="mono label-accent" x="200" y="282">GET /joke</text>
+    <text class="mono header" x="200" y="297" style="fill:#1c5d6e">PAYMENT-SIGNATURE</text>
+    <line class="pay" x1="300" y1="368" x2="498" y2="368" marker-end="url(#x402-flow-arrow-accent)"/>
+    <text class="mono label-accent" x="400" y="344">POST /settle</text>
+    <text class="sans header" x="400" y="359" style="fill:#1c5d6e">payload + requirements</text>
+    <line class="pay" x1="500" y1="430" x2="698" y2="430" marker-end="url(#x402-flow-arrow-accent)"/>
+    <text class="mono label-accent" x="600" y="406" style="font-size:11.5px">transferWithAuthorization</text>
+    <text class="sans header" x="600" y="421" style="fill:#1c5d6e">facilitator pays gas</text>
+    <line class="res" x1="700" y1="484" x2="502" y2="484" marker-end="url(#x402-flow-arrow-muted)"/>
+    <text class="sans label-muted" x="600" y="474">0.01 USDC transferred</text>
+    <line class="res" x1="500" y1="538" x2="302" y2="538" marker-end="url(#x402-flow-arrow-muted)"/>
+    <text class="mono label-muted" x="400" y="528" style="font-size:11.5px">{ success, transaction }</text>
+    <line class="res" x1="300" y1="600" x2="102" y2="600" marker-end="url(#x402-flow-arrow-muted)"/>
+    <text class="mono label" x="200" y="576">200 OK + joke</text>
+    <text class="mono header" x="200" y="591">PAYMENT-RESPONSE</text>
+  </g>
+</svg>
+
+
+<h2 id="step-1-responding-with-a-402">Step 1: Responding With a 402</h2>
+<p>An x402 server tells the client what it charges using a base64-encoded JSON object in the <code>PAYMENT-REQUIRED</code> HTTP header.
+The most important part of that object is the <code>accepts</code> array, which lists the payment options the server accepts.
+The following server charges 0.01 USDC for <code>GET /joke</code>, and responds with HTTP 402 to every request.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">import</span> http <span class="hljs-keyword">from</span> <span class="hljs-string">'node:http'</span>;
+
+<span class="hljs-comment">// What this server charges: 0.01 USDC on Base Sepolia</span>
+<span class="hljs-keyword">const</span> paymentRequirements = {
+  scheme: <span class="hljs-string">'exact'</span>,
+  network: <span class="hljs-string">'eip155:84532'</span>, <span class="hljs-comment">// Base Sepolia</span>
+  amount: <span class="hljs-string">'10000'</span>, <span class="hljs-comment">// USDC has 6 decimals, so 10000 = 0.01 USDC</span>
+  asset: <span class="hljs-string">'0x036CbD53842c5426634e7929541eC2318f3dCF7e'</span>, <span class="hljs-comment">// USDC contract on Base Sepolia</span>
+  payTo: <span class="hljs-string">'0xYOUR_ADDRESS_HERE'</span>, <span class="hljs-comment">// We'll fill this in in step 2</span>
+  maxTimeoutSeconds: <span class="hljs-number">60</span>,
+  extra: { name: <span class="hljs-string">'USDC'</span>, version: <span class="hljs-string">'2'</span> } <span class="hljs-comment">// USDC contract's EIP-712 domain, the client needs this to sign</span>
+};
+<span class="hljs-keyword">const</span> paymentRequired = {
+  x402Version: <span class="hljs-number">2</span>,
+  resource: { url: <span class="hljs-string">'http://localhost:3000/joke'</span>, description: <span class="hljs-string">'A programming joke'</span> },
+  accepts: [paymentRequirements]
+};
+<span class="hljs-comment">// Encode as base64 for the `PAYMENT-REQUIRED` header</span>
+<span class="hljs-keyword">const</span> paymentRequiredHeader = Buffer.from(
+  <span class="hljs-built_in">JSON</span>.stringify(paymentRequired)
+).toString(<span class="hljs-string">'base64'</span>);
+
+<span class="hljs-keyword">const</span> server = http.createServer((req, res) =&gt; {
+  res.writeHead(<span class="hljs-number">402</span>, { <span class="hljs-string">'Content-Type'</span>: <span class="hljs-string">'application/json'</span>, <span class="hljs-string">'PAYMENT-REQUIRED'</span>: paymentRequiredHeader });
+  res.end(<span class="hljs-built_in">JSON</span>.stringify(paymentRequired));
+});
+
+server.listen(<span class="hljs-number">3000</span>);</code></pre>
+<p>A few notes on the fields in <code>paymentRequirements</code>:</p>
+<ul>
+<li><code>network</code> is a <a href="https://chainagnostic.org/CAIPs/caip-2">CAIP-2</a> chain identifier. This is a hardcoded constant which points to Base Sepolia, a testnet for Base, Coinbase&#39;s Ethereum L2. You would change this to a real network in production.</li>
+<li><code>amount</code> is in the token&#39;s smallest unit. USDC has 6 decimals, so <code>10000</code> is $0.01.</li>
+<li><code>asset</code> is the address of the USDC token contract on Base Sepolia. You would also change this in production.</li>
+<li><code>scheme: &#39;exact&#39;</code> means the client pays exactly <code>amount</code>, no more and no less.</li>
+</ul>
+<p>Why USDC rather than ETH?
+Mostly because USDC supports <a href="https://eips.ethereum.org/EIPS/eip-3009">EIP-3009</a> <code>transferWithAuthorization()</code>, which lets the client authorize a transfer by signing a message, without sending a transaction or paying gas.
+Think of this as a cryptographically signed escrow account: client signs a request with their private key that proves their willingness to pay.
+More on that in step 3.</p>
+<p>The client is a plain <code>fetch()</code> call that decodes the <code>PAYMENT-REQUIRED</code> header.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> res = <span class="hljs-keyword">await</span> fetch(<span class="hljs-string">'http://localhost:3000/joke'</span>);
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Status:'</span>, res.status);
+
+<span class="hljs-comment">// Decode base64 `PAYMENT-REQUIRED` header</span>
+<span class="hljs-keyword">const</span> paymentRequired = <span class="hljs-built_in">JSON</span>.parse(
+  Buffer.from(res.headers.get(<span class="hljs-string">'PAYMENT-REQUIRED'</span>), <span class="hljs-string">'base64'</span>).toString(<span class="hljs-string">'utf8'</span>)
+);
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Payment requirements:'</span>, paymentRequired.accepts[<span class="hljs-number">0</span>]);</code></pre>
+<p>Running the client gives you the following output.</p>
+<pre><code>Status: 402
+Payment requirements: {
+  scheme: &#39;exact&#39;,
+  network: &#39;eip155:84532&#39;,
+  amount: &#39;10000&#39;,
+  asset: &#39;0x036CbD53842c5426634e7929541eC2318f3dCF7e&#39;,
+  payTo: &#39;0xYOUR_ADDRESS_HERE&#39;,
+  maxTimeoutSeconds: 60,
+  extra: { name: &#39;USDC&#39;, version: &#39;2&#39; }
+}</code></pre><h2 id="step-2-creating-wallets">Step 2: Creating Wallets</h2>
+<p>To simulate a test payment, the client needs a wallet with some USDC in it.
+The server also needs an address to receive payments.
+You can create both using viem&#39;s <code>generatePrivateKey()</code> function.</p>
+<pre><code>npm install viem</code></pre><pre><code class="language-javascript"><span class="hljs-keyword">import</span> { generatePrivateKey, privateKeyToAccount } <span class="hljs-keyword">from</span> <span class="hljs-string">'viem/accounts'</span>;
+
+<span class="hljs-keyword">const</span> privateKey = generatePrivateKey();
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Private key:'</span>, privateKey);
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Address:    '</span>, privateKeyToAccount(privateKey).address);</code></pre>
+<p>Run this script twice:</p>
+<ol>
+<li>The first wallet is the client&#39;s wallet. The client needs the private key, because the client signs payments.</li>
+<li>The second wallet is the server&#39;s wallet. The server only needs the server&#39;s address, which goes in the requirements&#39; <code>payTo</code>. The server never needs a private key, because receiving USDC doesn&#39;t require a signature.</li>
+</ol>
+<p>Next, get some free testnet USDC for the client&#39;s wallet from <a href="https://faucet.circle.com/">Circle&#39;s faucet</a>.
+Make sure you select <strong>Base Sepolia</strong> from the network dropdown: the faucet supports several testnets, and USDC on Ethereum Sepolia won&#39;t help you here.
+Paste in the client wallet&#39;s address and request USDC.
+You can confirm the USDC arrived by looking up the address on <a href="https://sepolia.basescan.org/">Base Sepolia&#39;s block explorer</a>.</p>
+<img src="https://assets.meanit.stream/Screenshot%20from%202026-11-25%2017-14-13.png">
+
+<p>Notice that the client&#39;s wallet doesn&#39;t need any ETH.
+With x402, the client never sends a transaction, so the client never pays gas.</p>
+<h2 id="step-3-signing-a-payment">Step 3: Signing a Payment</h2>
+<p>The client pays by signing an EIP-3009 <code>TransferWithAuthorization</code> message, which says &quot;transfer <code>value</code> USDC from <code>from</code> to <code>to</code>, valid between <code>validAfter</code> and <code>validBefore</code>.&quot;
+The signature is not a transaction and does not move any USDC by itself.
+Instead, anyone who has the signature can submit it to the USDC contract, which verifies the signature and executes the transfer.
+In x402, that &quot;anyone&quot; is a service called the <em>facilitator</em>, which we&#39;ll cover in step 4.</p>
+<p>EIP-3009 signatures use <a href="https://eips.ethereum.org/EIPS/eip-712">EIP-712 typed data</a>, and viem&#39;s <code>signTypedData()</code> function handles all the hashing and encoding.
+The <code>domain</code> ties the signature to one specific token contract on one specific chain, so the signature can&#39;t be reused against a different contract or chain.
+The <code>nonce</code> is a random 32-byte value: the USDC contract refuses to process the same nonce twice, so the server can&#39;t replay your signature to charge you twice.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">import</span> { privateKeyToAccount } <span class="hljs-keyword">from</span> <span class="hljs-string">'viem/accounts'</span>;
+<span class="hljs-keyword">import</span> { toHex } <span class="hljs-keyword">from</span> <span class="hljs-string">'viem'</span>;
+
+<span class="hljs-comment">// Replace with the client's private key from step 2</span>
+<span class="hljs-keyword">const</span> account = privateKeyToAccount(<span class="hljs-string">'0xYOUR_PRIVATE_KEY_HERE'</span>);
+<span class="hljs-comment">// Only pay in USDC on Base Sepolia, and never more than 0.01 USDC</span>
+<span class="hljs-keyword">const</span> USDC_ADDRESS = <span class="hljs-string">'0x036CbD53842c5426634e7929541eC2318f3dCF7e'</span>;
+<span class="hljs-keyword">const</span> MAX_AMOUNT = <span class="hljs-number">10000</span>n;
+
+<span class="hljs-keyword">let</span> res = <span class="hljs-keyword">await</span> fetch(<span class="hljs-string">'http://localhost:3000/joke'</span>);
+
+<span class="hljs-comment">// Decode base64 `PAYMENT-REQUIRED` header</span>
+<span class="hljs-keyword">const</span> paymentRequired = <span class="hljs-built_in">JSON</span>.parse(
+  Buffer.from(res.headers.get(<span class="hljs-string">'PAYMENT-REQUIRED'</span>), <span class="hljs-string">'base64'</span>).toString(<span class="hljs-string">'utf8'</span>)
+);
+<span class="hljs-comment">// Get the payment requirements from the server: payTo, amount, asset.</span>
+<span class="hljs-keyword">const</span> requirements = paymentRequired.accepts[<span class="hljs-number">0</span>];
+<span class="hljs-keyword">if</span> (requirements.asset !== USDC_ADDRESS || BigInt(requirements.amount) &gt; MAX_AMOUNT) {
+  <span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-built_in">Error</span>(<span class="hljs-string">`Refusing to pay <span class="hljs-subst">${requirements.amount}</span> of <span class="hljs-subst">${requirements.asset}</span>`</span>);
+}
+
+<span class="hljs-keyword">const</span> now = <span class="hljs-built_in">Math</span>.floor(<span class="hljs-built_in">Date</span>.now() / <span class="hljs-number">1000</span>);
+<span class="hljs-keyword">const</span> authorization = {
+  <span class="hljs-keyword">from</span>: account.address,
+  to: requirements.payTo,
+  value: requirements.amount,
+  validAfter: <span class="hljs-built_in">String</span>(now - <span class="hljs-number">600</span>), <span class="hljs-comment">// Allow for some clock skew</span>
+  validBefore: <span class="hljs-built_in">String</span>(now + requirements.maxTimeoutSeconds),
+  <span class="hljs-comment">// Random nonce prevents replaying this signature</span>
+  nonce: toHex(crypto.getRandomValues(<span class="hljs-keyword">new</span> <span class="hljs-built_in">Uint8Array</span>(<span class="hljs-number">32</span>)))
+};
+<span class="hljs-keyword">const</span> signature = <span class="hljs-keyword">await</span> account.signTypedData({
+  domain: {
+    name: requirements.extra.name,
+    version: requirements.extra.version,
+    <span class="hljs-comment">// 'eip155:84532' means "EVM chain with chain ID 84532"</span>
+    chainId: <span class="hljs-built_in">Number</span>(requirements.network.split(<span class="hljs-string">':'</span>)[<span class="hljs-number">1</span>]),
+    verifyingContract: requirements.asset
+  },
+  types: {
+    TransferWithAuthorization: [
+      { name: <span class="hljs-string">'from'</span>, type: <span class="hljs-string">'address'</span> },
+      { name: <span class="hljs-string">'to'</span>, type: <span class="hljs-string">'address'</span> },
+      { name: <span class="hljs-string">'value'</span>, type: <span class="hljs-string">'uint256'</span> },
+      { name: <span class="hljs-string">'validAfter'</span>, type: <span class="hljs-string">'uint256'</span> },
+      { name: <span class="hljs-string">'validBefore'</span>, type: <span class="hljs-string">'uint256'</span> },
+      { name: <span class="hljs-string">'nonce'</span>, type: <span class="hljs-string">'bytes32'</span> }
+    ]
+  },
+  primaryType: <span class="hljs-string">'TransferWithAuthorization'</span>,
+  message: authorization
+});</code></pre>
+<p>Every field in <code>domain</code> comes from the server&#39;s payment requirements.
+The <code>chainId</code> is the number after the colon in the CAIP-2 <code>network</code> identifier, and <code>verifyingContract</code> is the USDC contract address in <code>asset</code>.
+The <code>domain.name</code> and <code>domain.version</code> must exactly match the values the USDC contract uses, otherwise the signature is invalid.</p>
+<p>Since everything comes from the server, the client needs to sanity check what it&#39;s signing.
+Without the <code>MAX_AMOUNT</code> check, the client would happily sign a payment for 1000 USDC if the server asked for it.
+The client also needs to check <code>asset</code>, because <code>amount</code> is in the token&#39;s smallest unit: 10000 is $0.01 in USDC, but could be much more in a different token.</p>
+<p>Once you have a signature, retry the request with a base64-encoded <code>PAYMENT-SIGNATURE</code> header.
+The payload contains the signature, the authorization parameters needed to verify the signature, and the payment option the client picked from <code>accepts</code>.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> paymentPayload = {
+  x402Version: <span class="hljs-number">2</span>,
+  resource: paymentRequired.resource,
+  accepted: requirements,
+  payload: { signature, authorization }
+};
+res = <span class="hljs-keyword">await</span> fetch(<span class="hljs-string">'http://localhost:3000/joke'</span>, {
+  headers: { <span class="hljs-string">'PAYMENT-SIGNATURE'</span>: Buffer.from(<span class="hljs-built_in">JSON</span>.stringify(paymentPayload)).toString(<span class="hljs-string">'base64'</span>) }
+});
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Second request:'</span>, res.status, <span class="hljs-keyword">await</span> res.json());
+
+<span class="hljs-keyword">if</span> (res.ok) {
+  <span class="hljs-comment">// Decode base64 `PAYMENT-RESPONSE` header, which contains the transaction hash</span>
+  <span class="hljs-keyword">const</span> settlement = <span class="hljs-built_in">JSON</span>.parse(Buffer.from(res.headers.get(<span class="hljs-string">'PAYMENT-RESPONSE'</span>), <span class="hljs-string">'base64'</span>).toString(<span class="hljs-string">'utf8'</span>));
+  <span class="hljs-built_in">console</span>.log(<span class="hljs-string">`https://sepolia.basescan.org/tx/<span class="hljs-subst">${settlement.transaction}</span>`</span>);
+}</code></pre>
+<h2 id="step-4-settling-the-payment">Step 4: Settling the Payment</h2>
+<p>The server from step 1 ignores the <code>PAYMENT-SIGNATURE</code> header and responds with 402 to everything.
+The server needs to decode the payment payload and execute the USDC transfer.
+In theory, the server could submit the transfer to the USDC contract itself.
+But that would mean the server needs its own wallet with ETH to pay gas, and needs to talk to a blockchain node.</p>
+<p>It&#39;s easier to submit transfers via a <em>facilitator</em>: an HTTP service that verifies payment signatures and submits them onchain.
+The x402 project runs a <a href="https://x402.org/facilitator/supported">free facilitator at <code>https://x402.org/facilitator</code></a> that supports Base Sepolia, no API key required.
+The server POSTs the payment payload to the facilitator&#39;s <code>/settle</code> endpoint, and the facilitator responds with the transaction hash if the payment succeeded.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> FACILITATOR_URL = <span class="hljs-string">'https://x402.org/facilitator'</span>;
+
+<span class="hljs-keyword">const</span> server = http.createServer(<span class="hljs-keyword">async</span> (req, res) =&gt; {
+  <span class="hljs-keyword">if</span> (!req.headers[<span class="hljs-string">'payment-signature'</span>]) {
+    res.writeHead(<span class="hljs-number">402</span>, { <span class="hljs-string">'Content-Type'</span>: <span class="hljs-string">'application/json'</span>, <span class="hljs-string">'PAYMENT-REQUIRED'</span>: paymentRequiredHeader });
+    <span class="hljs-keyword">return</span> res.end(<span class="hljs-built_in">JSON</span>.stringify(paymentRequired));
+  }
+
+  <span class="hljs-comment">// Decode base64 `PAYMENT-SIGNATURE` header</span>
+  <span class="hljs-keyword">const</span> paymentPayload = <span class="hljs-built_in">JSON</span>.parse(Buffer.from(req.headers[<span class="hljs-string">'payment-signature'</span>], <span class="hljs-string">'base64'</span>).toString(<span class="hljs-string">'utf8'</span>));
+
+  <span class="hljs-comment">// The facilitator checks the signature and submits the USDC transfer onchain.</span>
+  <span class="hljs-comment">// Send our own `paymentRequirements` so the client can't pay less than we asked.</span>
+  <span class="hljs-keyword">const</span> settlement = <span class="hljs-keyword">await</span> fetch(<span class="hljs-string">`<span class="hljs-subst">${FACILITATOR_URL}</span>/settle`</span>, {
+    method: <span class="hljs-string">'POST'</span>,
+    headers: { <span class="hljs-string">'Content-Type'</span>: <span class="hljs-string">'application/json'</span> },
+    body: <span class="hljs-built_in">JSON</span>.stringify({ x402Version: <span class="hljs-number">2</span>, paymentPayload, paymentRequirements })
+  }).then(res =&gt; res.json());
+
+  <span class="hljs-keyword">if</span> (!settlement.success) {
+    res.writeHead(<span class="hljs-number">402</span>, { <span class="hljs-string">'Content-Type'</span>: <span class="hljs-string">'application/json'</span>, <span class="hljs-string">'PAYMENT-REQUIRED'</span>: paymentRequiredHeader });
+    <span class="hljs-keyword">return</span> res.end(<span class="hljs-built_in">JSON</span>.stringify(settlement));
+  }
+
+  res.writeHead(<span class="hljs-number">200</span>, {
+    <span class="hljs-string">'Content-Type'</span>: <span class="hljs-string">'application/json'</span>,
+    <span class="hljs-comment">// Encode settlement result (including transaction hash) as base64</span>
+    <span class="hljs-string">'PAYMENT-RESPONSE'</span>: Buffer.from(<span class="hljs-built_in">JSON</span>.stringify(settlement)).toString(<span class="hljs-string">'base64'</span>)
+  });
+  res.end(<span class="hljs-built_in">JSON</span>.stringify({ joke: <span class="hljs-string">'Why do programmers prefer dark mode? Because light attracts bugs.'</span> }));
+});</code></pre>
+<p>The important detail is that the server sends its own <code>paymentRequirements</code> to the facilitator, not the <code>accepted</code> property from the client&#39;s payload.
+The facilitator checks that the signed authorization matches the requirements: correct amount, correct recipient, correct token, correct network.
+If the server trusted the client&#39;s <code>accepted</code> property, a client could sign a payment for 0.000001 USDC and claim that&#39;s what the server asked for.</p>
+<p>The facilitator can&#39;t steal funds either.
+The signature only authorizes transferring exactly <code>value</code> USDC to <code>to</code>, so the facilitator&#39;s only options are to submit the transfer as signed or not submit it at all.</p>
+<p>If something goes wrong, <code>settlement.errorReason</code> tells you why.
+The error I ran into is <code>invalid_exact_evm_insufficient_balance</code>, which means the client&#39;s wallet doesn&#39;t have enough USDC - I selected the wrong network in the faucet UI.</p>
+<p>Run the server, then the client, and you should see the following output.</p>
+<pre><code>Second request: 200 { joke: &#39;Why do programmers prefer dark mode? Because light attracts bugs.&#39; }
+https://sepolia.basescan.org/tx/0x...</code></pre><p>Open the Basescan link, and you&#39;ll see a 0.01 USDC transfer from the client&#39;s wallet to the server&#39;s wallet.
+<a href="https://sepolia.basescan.org/tx/0x0f31504772100274efee67701536c6ce6b6a28ff2d093900e4505bbf86d83024">Here&#39;s a Basescan that I ran to test this locally</a>.
+Note that the transaction has a gas price denoted in <a href="https://coinmerce.io/en/knowledge-base/what-is-gwei/">Gwei</a> - the facilitator paid the gas price.
+Facilitators don&#39;t just make settling the transaction easier, they also pay the &quot;processing fee&quot; for you.</p>
+<h2 id="moving-on">Moving On</h2>
+<p>x402 is a surprisingly small protocol: three HTTP headers, one EIP-712 signature, and one POST request to a facilitator.
+The server in this post has zero dependencies, and the client only needs viem for signing.
+No signup flow, no API keys, no credit card on file: any HTTP client with a funded wallet can pay for a request on the spot.
+That makes x402 a more natural fit for AI agents.</p>
+<p>There&#39;s an <a href="https://www.npmjs.com/package/@x402/core">official x402 SDK for Node.js</a>, including <a href="https://www.npmjs.com/package/@x402/express">Express middleware</a> and a <a href="https://www.npmjs.com/package/@x402/fetch"><code>fetch()</code> wrapper</a> that handles the 402 retry for you.
+I haven&#39;t tried the SDK yet, because x402 is simple enough that vanilla Node.js covers the basics.
+The code in this post is meant to be a minimum viable example for tinkering, I used it just to learn how x402 works under the hood.
+Try it out and see what you think!</p>
+</div><footer class="post-footer"><p>Found a typo or error? Open up a pull request! This post is
+available as markdown on&nbsp;<a href="https://github.com/vkarpov15/thecodebarbarian.com/blob/master/lib/posts/20261125_x402_in_nodejs.md">GitHub</a></p><p class="post-share"><span>Share</span><a href="https://twitter.com/share?url=http%3A%2F%2Fwww.thecodebarbarian.com%2Fx402-in-nodejs.html&amp;via=code_barbarian">Twitter</a><a href="https://www.facebook.com/sharer/sharer.php?u=http%3A%2F%2Fwww.thecodebarbarian.com%2Fx402-in-nodejs.html">Facebook</a><a href="#disqus_thread">Comments</a></p></footer><div id="disqus_thread"></div><script type="text/javascript">/* * * CONFIGURATION VARIABLES: EDIT BEFORE PASTING INTO YOUR WEBPAGE * * */
+var disqus_shortname = 'codebarbarian'; // required: replace example with your forum shortname
+
+/* * * DON'T EDIT BELOW THIS LINE * * */
+(function() {
+    var dsq = document.createElement('script'); dsq.type = 'text/javascript'; dsq.async = true;
+    dsq.src = '//' + disqus_shortname + '.disqus.com/embed.js';
+    (document.getElementsByTagName('head')[0] || document.getElementsByTagName('body')[0]).appendChild(dsq);
+})();</script><noscript>Please enable JavaScript to view the <a href="http://disqus.com/?ref_noscript">comments powered by Disqus.</a></noscript><a class="dsq-brlink" href="http://disqus.com">comments powered by <span class="logo-disqus">Disqus</span></a></article><nav class="post-toc" aria-label="On this page"><h2 class="post-toc-label">On this page</h2><ol class="post-toc-list"><li><a href="#step-1-responding-with-a-402">Step 1: Responding With a 402</a></li><li><a href="#step-2-creating-wallets">Step 2: Creating Wallets</a></li><li><a href="#step-3-signing-a-payment">Step 3: Signing a Payment</a></li><li><a href="#step-4-settling-the-payment">Step 4: Settling the Payment</a></li><li><a href="#moving-on">Moving On</a></li></ol></nav></div><link rel="stylesheet" href="/style/inlinecpc.css"><script type="text/javascript" src="/js/copy-code.js"></script><script type="text/javascript" src="/js/post-toc.js"></script></main><footer class="site-footer"><div class="site-footer-inner"><span>Written by Valeri Karpov</span><span class="site-footer-links"><a href="https://www.twitter.com/code_barbarian">Twitter</a><a href="https://www.github.com/vkarpov15">GitHub</a><a href="/feed.xml">RSS</a><a href="/ebooks.html">Ebooks</a></span></div></footer></body></html>
