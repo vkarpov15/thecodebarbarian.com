@@ -4,7 +4,7 @@
         <title>TheCodeBarbarian.com</title>
         <description>Detailed articles about the MEAN stack and related topics</description>
         <link>http://thecodebarbarian.com</link>
-        <lastBuildDate>Fri, 06 Nov 2026 23:31:25 GMT</lastBuildDate>
+        <lastBuildDate>Mon, 30 Nov 2026 17:03:17 GMT</lastBuildDate>
         <docs>http://blogs.law.harvard.edu/tech/rss</docs>
         <image>
             <title>TheCodeBarbarian.com</title>
@@ -12,6 +12,13 @@
             <link>http://thecodebarbarian.com</link>
         </image>
         <generator>Feed for Node.js</generator>
+        <item>
+            <title><![CDATA[Getting Started with x402 Payments in Node.js]]></title>
+            <link>https://thecodebarbarian.com/x402-in-nodejs.html</link>
+            <guid>https://thecodebarbarian.com/x402-in-nodejs.html</guid>
+            <pubDate>Wed, 25 Nov 2026 05:00:00 GMT</pubDate>
+            
+        </item>
         <item>
             <title><![CDATA[Faster SSE Responses with Async Generators and Promise.race()]]></title>
             <link>https://thecodebarbarian.com/sse-yield-star.html</link>
