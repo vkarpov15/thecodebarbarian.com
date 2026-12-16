@@ -1,0 +1,293 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><script type="text/javascript">var _sf_startpt=(new Date()).getTime()</script><script async src="https://www.googletagmanager.com/gtag/js?id=G-TE4SWRGR9E"></script><script>window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+
+gtag('config', 'G-TE4SWRGR9E');
+</script><title>Elliptic Curve Cryptography From Scratch in Node.js | www.thecodebarbarian.com</title><meta name="viewport" content="width=device-width, initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet" type="text/css"><link href="/style/style.css" rel="stylesheet" type="text/css"><link href="/style/github.css" rel="stylesheet" type="text/css"><meta property="og:title" content="Elliptic Curve Cryptography From Scratch in Node.js"><meta property="og:url" content="http://www.thecodebarbarian.com/ecc-from-scratch-in-nodejs"><meta property="og:image" content="/images/Barbarian_Head.png"><meta property="og:site_name" content="The Code Barbarian"><meta property="description" content="Elliptic curve cryptography sounds intimidating, but the core idea fits in about 30 lines of JavaScript. Here's how to implement a tiny elliptic curve from scratch, with no npm packages and no `node:crypto`."><meta name="twitter:image" content="/images/Barbarian_Head.png"><meta name="twitter:card" content="summary_large_image"></head><body><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="/"><img class="site-logo" src="/images/Barbarian_Head.png" alt=""><span class="site-name">The Code Barbarian</span></a><nav class="site-nav"><a class="site-nav-link" href="/">Home</a><a class="site-nav-link" href="/posts.html">All posts</a></nav></div></header><main class="site-main"><div class="post-layout"><article class="post"><header class="post-header"><p class="post-meta"><span>December 15, 2026</span><span aria-hidden="true">|</span><span>Node.js</span></p><h1 class="post-title">Elliptic Curve Cryptography From Scratch in Node.js</h1><p class="post-byline">by Valeri Karpov</p></header><script type="text/javascript" src="/js/native.js"></script><div><script src="//m.servedby-buysellads.com/monetization.js" type="text/javascript"></script>
+
+<div class="native-banner"></div>
+</div><script async type="text/javascript" src="//cdn.carbonads.com/carbon.js?serve=CKYI5K3Y&placement=thecodebarbariancom" id="_carbonads_js"></script><div class="prose"><p><a href="https://en.wikipedia.org/wiki/Elliptic-curve_cryptography">Elliptic curve cryptography (ECC)</a> has become a hot topic with the recent <a href="https://www.nist.gov/news-events/news/2026/10/nist-report-provides-guidelines-transition-post-quantum-cryptography">NIST report on transitioning to post-quantum cryptography</a>.
+TLS, SSH keys, passkeys, and Bitcoin all rely on ECC, but ECC is vulnerable to sufficiently powerful quantum computers.
+In this blog post, I&#39;ll implement a tiny elliptic curve from scratch in 30 lines of JavaScript: no npm packages, no <code>node:crypto</code>.
+I&#39;ll also describe how these curves are vulnerable to quantum computers (<a href="https://en.wikipedia.org/wiki/Shor%27s_algorithm">Shor&#39;s Algorithm</a>).
+The algorithms in this blog post are intentionally trivialized for learning purposes, don&#39;t rely on them to secure real data.</p>
+<h2 id="the-curve">The Curve</h2>
+<p>An elliptic curve is the set of points <code>(x, y)</code> that satisfy an equation of the form <code>y² = x³ + ax + b</code>.
+I&#39;ll use <code>y² = x³ + 7</code>, because <code>a = 0</code> keeps the code short.
+Here&#39;s the entire implementation:</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> p = <span class="hljs-number">43</span>; <span class="hljs-comment">// All math is modulo `p`</span>
+<span class="hljs-keyword">const</span> G = { x: <span class="hljs-number">2</span>, y: <span class="hljs-number">12</span> }; <span class="hljs-comment">// Starting point on the curve</span>
+
+<span class="hljs-comment">// JavaScript's `%` can return negative numbers, this always returns 0 to p - 1</span>
+<span class="hljs-keyword">const</span> mod = n =&gt; ((n % p) + p) % p;
+
+<span class="hljs-comment">// Find `i` such that `a * i` is 1 modulo p. Brute force is fine for a tiny `p`.</span>
+<span class="hljs-comment">// This is the function that "cracks" the encryption.</span>
+<span class="hljs-function"><span class="hljs-keyword">function</span> <span class="hljs-title">inverse</span>(<span class="hljs-params">a</span>) </span>{
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">1</span>; i &lt; p; i++) {
+    <span class="hljs-keyword">if</span> (mod(a * i) === <span class="hljs-number">1</span>) <span class="hljs-keyword">return</span> i;
+  }
+}
+
+<span class="hljs-comment">// P + Q. Not normal addition! See "How Adding Points Works"</span>
+<span class="hljs-function"><span class="hljs-keyword">function</span> <span class="hljs-title">add</span>(<span class="hljs-params">P, Q</span>) </span>{
+  <span class="hljs-keyword">const</span> slope = P.x === Q.x
+    ? mod(<span class="hljs-number">3</span> * P.x ** <span class="hljs-number">2</span> * inverse(<span class="hljs-number">2</span> * P.y))
+    : mod((Q.y - P.y) * inverse(Q.x - P.x));
+  <span class="hljs-keyword">const</span> x = mod(slope ** <span class="hljs-number">2</span> - P.x - Q.x);
+  <span class="hljs-keyword">const</span> y = mod(slope * (P.x - x) - P.y);
+  <span class="hljs-keyword">return</span> { x, y };
+}
+
+<span class="hljs-comment">// k * G. Not normal multiplication! See "How Multiplying Points Works"</span>
+<span class="hljs-function"><span class="hljs-keyword">function</span> <span class="hljs-title">multiply</span>(<span class="hljs-params">k, G</span>) </span>{
+  <span class="hljs-keyword">if</span> (k === <span class="hljs-number">1</span>) <span class="hljs-keyword">return</span> G;
+  <span class="hljs-keyword">const</span> half = multiply(<span class="hljs-built_in">Math</span>.floor(k / <span class="hljs-number">2</span>), G);
+  <span class="hljs-keyword">const</span> doubled = add(half, half);
+  <span class="hljs-keyword">return</span> k % <span class="hljs-number">2</span> === <span class="hljs-number">0</span> ? doubled : add(doubled, G);
+}</code></pre>
+<p>Cryptography needs exact values, not floating point numbers, so ECC does all its math on integers modulo a prime number <code>p</code>.
+Different use cases pick different values for <code>a</code>, <code>b</code>, and <code>p</code>:</p>
+<ul>
+<li><strong>P-256</strong> is common in TLS certificates and passkeys. It uses <code>a = -3</code> and a very large <code>b</code>.</li>
+<li><strong><a href="https://en.wikipedia.org/wiki/Curve25519">Curve25519</a></strong> is common in SSH keys (Ed25519) and TLS key exchange (X25519). It uses a slightly different form of equation, and gets its name from <code>p = 2²⁵⁵ - 19</code>.</li>
+<li><strong>secp256k1</strong> is what Bitcoin and Ethereum use. It has <code>a = 0</code> and <code>b = 7</code>, like the curve in this post.</li>
+</ul>
+<p>In all of these curves, <code>p</code> is enormous.
+For example, The <code>p</code> value for <code>secp256k1</code> is <code>2²⁵⁶ - 2³² - 977</code>.
+Below is the full <code>p</code> written out, which is 256 bits in binary:</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> bitcoinP =
+  <span class="hljs-number">115792089237316195423570985008687907853269984665640564039457584007908834671663</span>n;
+
+<span class="hljs-comment">// Convert to a buffer, then print each byte in binary, 8 bytes per line</span>
+<span class="hljs-keyword">const</span> buf = Buffer.from(bitcoinP.toString(<span class="hljs-number">16</span>), <span class="hljs-string">'hex'</span>);
+<span class="hljs-keyword">const</span> bytes = [...buf].map(byte =&gt; byte.toString(<span class="hljs-number">2</span>).padStart(<span class="hljs-number">8</span>, <span class="hljs-string">'0'</span>));
+<span class="hljs-built_in">console</span>.log(buf.length * <span class="hljs-number">8</span>, <span class="hljs-string">'bits'</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; bytes.length; i += <span class="hljs-number">8</span>) {
+  <span class="hljs-built_in">console</span>.log(bytes.slice(i, i + <span class="hljs-number">8</span>).join(<span class="hljs-string">' '</span>));
+}</code></pre>
+<pre><code>256 bits
+11111111 11111111 11111111 11111111 11111111 11111111 11111111 11111111
+11111111 11111111 11111111 11111111 11111111 11111111 11111111 11111111
+11111111 11111111 11111111 11111111 11111111 11111111 11111111 11111111
+11111111 11111111 11111111 11111110 11111111 11111111 11111100 00101111</code></pre><p>That&#39;s just below <code>2²⁵⁶</code>, which is why almost all of the bits are 1.</p>
+<p>I&#39;ll use 43, a much smaller prime number to make the math easy.</p>
+<p>With a <code>p</code> that small, you can find every point on the curve by trying them all.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> points = [];
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> x = <span class="hljs-number">0</span>; x &lt; p; x++) {
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> y = <span class="hljs-number">0</span>; y &lt; p; y++) {
+    <span class="hljs-keyword">if</span> (mod(y ** <span class="hljs-number">2</span>) === mod(x ** <span class="hljs-number">3</span> + <span class="hljs-number">7</span>)) {
+      points.push(<span class="hljs-string">`(<span class="hljs-subst">${x}</span>, <span class="hljs-subst">${y}</span>)`</span>);
+    }
+  }
+}
+<span class="hljs-built_in">console</span>.log(points.length, <span class="hljs-string">'points:'</span>, points.join(<span class="hljs-string">' '</span>));</code></pre>
+<p>This prints the entire curve:</p>
+<pre><code>30 points: (2, 12) (2, 31) (7, 7) (7, 36) (12, 12) (12, 31) (13, 21) (13, 22) (20, 3) (20, 40) (21, 18) (21, 25) (25, 18) (25, 25) (29, 12) (29, 31) (32, 3) (32, 40) (34, 3) (34, 40) (35, 21) (35, 22) (37, 7) (37, 36) (38, 21) (38, 22) (40, 18) (40, 25) (42, 7) (42, 36)</code></pre><p>The first point is <code>G</code>, and you can check it by hand: <code>12² = 144</code>, <code>2³ + 7 = 15</code>, and <code>144 - 15 = 129 = 3 * 43</code>, so the two sides are equal modulo 43.
+Also notice that points come in pairs with the same <code>x</code>, like <code>(2, 12)</code> and <code>(2, 31)</code>.
+That&#39;s because if <code>y</code> is a solution, so is <code>-y</code>, and <code>-12</code> modulo 43 is 31.</p>
+<p>Every curve also has a <em>count</em>, usually written as <code>n</code>: the number of points on the curve, plus one special point called the <em>point at infinity</em>.
+I&#39;ll explain the point at infinity in &quot;How Adding Points Works&quot;.
+This curve has 30 points, so its count is 31.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> n = <span class="hljs-number">31</span>; <span class="hljs-comment">// Count: 30 points plus the point at infinity</span></code></pre>
+<p>You can count the points on a tiny curve by brute force, but not on a curve with a 256-bit <code>p</code>.
+Instead, there are <a href="https://en.wikipedia.org/wiki/Schoof%27s_algorithm">clever algorithms for counting points</a>, and each curve&#39;s standard publishes <code>n</code> alongside <code>p</code>, <code>a</code>, <code>b</code>, and <code>G</code>.
+For example, secp256k1&#39;s count is:</p>
+<pre><code>115792089237316195423570985008687907852837564279074904382605163141518161494337</code></pre><h2 id="what-is-ecc">What Is ECC?</h2>
+<p>ECC is public key cryptography built on one fact: there&#39;s a way to &quot;add&quot; points on a curve where <strong>repeated addition is easy to do, but hard to undo</strong>.</p>
+<ul>
+<li><code>G</code> is a starting point on the curve that everyone agrees on.</li>
+<li>Your <em>private key</em> is a random whole number <code>k</code>.</li>
+<li>Your <em>public key</em> is the point you get from adding up <code>k</code> copies of <code>G</code>: <code>G + G + ... + G</code>, or <code>k * G</code> for short.</li>
+</ul>
+<p>In code, <code>k * G</code> is <code>multiply(k, G)</code>, so creating a key pair takes two lines.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> k = <span class="hljs-number">1</span> + <span class="hljs-built_in">Math</span>.floor(<span class="hljs-built_in">Math</span>.random() * (n - <span class="hljs-number">1</span>)); <span class="hljs-comment">// Private key, 1 to n - 1</span>
+<span class="hljs-keyword">const</span> publicKey = multiply(k, G);
+<span class="hljs-comment">// Example output: { k: 20, publicKey: { x: 40, y: 18 } }</span>
+<span class="hljs-built_in">console</span>.log({ k, publicKey });</code></pre>
+<p>Going from <code>k</code> to <code>k * G</code> is fast, even if <code>k</code> is astronomically large, because you don&#39;t need to add <code>G</code> one copy at a time.
+You can double instead: <code>G + G</code> is <code>2 * G</code>, adding that to itself is <code>4 * G</code>, and adding that to itself is <code>8 * G</code>.
+That&#39;s 3 additions instead of 7, and the gap grows quickly: 20 doublings gets you past <code>1,000,000 * G</code>.
+Real private keys are around 256 bits, so computing <code>k * G</code> takes at most 255 doublings plus 255 extra additions for values of <code>k</code> that aren&#39;t powers of 2..</p>
+<p>Going backwards from <code>k * G</code> to <code>k</code> doesn&#39;t have a similar shortcut.
+This is called the <em>elliptic curve discrete logarithm problem</em>.
+On a curve this small, you can just try every <code>k</code> until one matches.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">let</span> guess = <span class="hljs-number">1</span>;
+<span class="hljs-keyword">while</span> (multiply(guess, G).x !== publicKey.x || multiply(guess, G).y !== publicKey.y) {
+  guess++;
+}
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Cracked k:'</span>, guess);</code></pre>
+<pre><code>Cracked k: 20</code></pre><p>That takes at most 30 guesses here, but a 256-bit curve has roughly 2<sup>256</sup> possible values of <code>k</code>.
+Up until recently, the best known classical (non-quantum) algorithms for the elliptic curve discrete logarithm problem take about 2<sup>128</sup> steps.</p>
+<p>Back of napkin math: a decent modern CPU can do roughly 10 trillion floating point operations per second (10 TFLOPS).
+If you could hypothetically execute 10 trillion steps per second, it would still take about <code>2.3467749e+25</code> seconds, or 743 quadrillion years, to execute 2<sup>128</sup> steps.</p>
+<h2 id="how-adding-points-works">How Adding Points Works</h2>
+<p>&quot;Adding&quot; two points doesn&#39;t mean adding their coordinates, because the result usually wouldn&#39;t be on the curve.
+Instead, <code>add(P, Q)</code> implements a geometric definition:</p>
+<ol>
+<li>Draw a line through <code>P</code> and <code>Q</code>. If <code>P</code> and <code>Q</code> are the same point, use the tangent line at that point.</li>
+<li>That line hits the curve at exactly one more point.</li>
+<li>Flip that point over the x-axis. The result is <code>P + Q</code>.</li>
+</ol>
+<p>Here&#39;s what that looks like on <code>y² = x³ + 7</code>:</p>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="100%" role="img" aria-labelledby="ecc-curve-title ecc-curve-desc" id="ecc-curve" style="display:block;height:auto;margin:0 0 20px">
+  <title id="ecc-curve-title">Adding two points on the curve y² = x³ + 7</title>
+  <desc id="ecc-curve-desc">The curve y² = x³ + 7 is symmetric over the x-axis. A straight line through points P and Q hits the curve at a third point. Flipping that third point over the x-axis gives P + Q.</desc>
+  <style>
+    #ecc-curve text { font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 15px; fill: #121519; }
+    #ecc-curve .point { font-size: 18px; font-weight: 600; }
+    #ecc-curve .muted { fill: #586170; }
+    #ecc-curve .axis { stroke: #c9ced6; stroke-width: 1; }
+    #ecc-curve .curve { stroke: #1c5d6e; stroke-width: 2.5; fill: none; stroke-linejoin: round; }
+    #ecc-curve .line { stroke: #121519; stroke-width: 1.5; }
+    #ecc-curve .flip { stroke: #586170; stroke-width: 1.5; stroke-dasharray: 5 4; }
+  </style>
+  <rect x="0.5" y="0.5" width="799" height="519" rx="8" fill="#ffffff" stroke="#e2e5ea"/>
+  <line class="axis" x1="40" y1="260.0" x2="740" y2="260.0"/>
+  <line class="axis" x1="330.0" y1="24" x2="330.0" y2="496"/>
+  <text class="muted" x="750" y="265">x</text>
+  <text class="muted" x="338" y="34">y</text>
+  <path class="curve" d="M676.5,24.1 L653.9,42.9 L631.8,60.4 L610.2,76.4 L589.1,91.1 L568.4,104.3 L548.2,116.1 L528.5,126.5 L509.3,135.4 L490.5,143.0 L472.2,149.1 L454.4,154.0 L437.0,157.8 L420.2,160.5 L403.8,162.4 L387.9,163.6 L372.4,164.3 L357.4,164.6 L343.0,164.7 L328.9,164.8 L315.4,164.8 L302.3,164.9 L289.7,165.1 L277.6,165.6 L266.0,166.3 L254.8,167.3 L244.1,168.6 L233.9,170.1 L224.2,172.0 L214.9,174.2 L206.1,176.7 L197.8,179.5 L190.0,182.6 L182.6,185.9 L175.7,189.6 L169.3,193.5 L163.4,197.6 L157.9,202.0 L152.9,206.6 L148.4,211.4 L144.3,216.3 L140.8,221.4 L137.7,226.7 L135.1,232.1 L132.9,237.5 L131.3,243.1 L130.1,248.7 L129.4,254.3 L129.1,260.0 L129.4,265.7 L130.1,271.3 L131.3,276.9 L132.9,282.5 L135.1,287.9 L137.7,293.3 L140.8,298.6 L144.3,303.7 L148.4,308.6 L152.9,313.4 L157.9,318.0 L163.4,322.4 L169.3,326.5 L175.7,330.4 L182.6,334.1 L190.0,337.4 L197.8,340.5 L206.1,343.3 L214.9,345.8 L224.2,348.0 L233.9,349.9 L244.1,351.4 L254.8,352.7 L266.0,353.7 L277.6,354.4 L289.7,354.9 L302.3,355.1 L315.4,355.2 L328.9,355.2 L343.0,355.3 L357.4,355.4 L372.4,355.7 L387.9,356.4 L403.8,357.6 L420.2,359.5 L437.0,362.2 L454.4,366.0 L472.2,370.9 L490.5,377.0 L509.3,384.6 L528.5,393.5 L548.2,403.9 L568.4,415.7 L589.1,428.9 L610.2,443.6 L631.8,459.6 L653.9,477.1 L676.5,495.9"/>
+  <line class="line" x1="57.0" y1="235.7" x2="681.8" y2="52.7"/>
+  <line class="flip" x1="616.6" y1="71.8" x2="616.6" y2="448.2"/>
+  <circle cx="151.5" cy="208.0" r="6" fill="#121519" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="298.5" cy="164.9" r="6" fill="#121519" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="616.6" cy="71.8" r="6" fill="#586170" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="616.6" cy="448.2" r="6" fill="#1c5d6e" stroke="#ffffff" stroke-width="2"/>
+  <text class="point" x="141.5" y="196" text-anchor="end">P</text>
+  <text class="point" x="290.5" y="151.9" text-anchor="end">Q</text>
+  <text class="muted" x="630.6" y="91.8">Third point</text>
+  <text class="muted" x="626.6" y="202.4">Flip over x-axis</text>
+  <text class="point" x="630.6" y="444.2">P + Q</text>
+  <text x="345" y="400">y² = x³ + 7</text>
+</svg>
+
+<p>This drawing uses ordinary decimal numbers, because that&#39;s where you can see the curve.
+Modulo 43 the curve is just 30 scattered dots, but the same formulas still work.</p>
+<p>Here&#39;s how <code>add()</code> maps to those steps:</p>
+<ul>
+<li><code>slope</code> is the slope of the line. If <code>P</code> and <code>Q</code> are different points, you can use the slope formula. If they&#39;re the same point, it&#39;s calculus: the derivative of <code>y² = x³ + 7</code> is <code>3x² / 2y</code>.</li>
+<li><code>x</code> is the x coordinate of the third point, which comes from substituting the line into the curve&#39;s equation.</li>
+<li><code>y</code> is the y coordinate of the third point, already flipped over the x-axis.</li>
+</ul>
+<p>The only twist is division.
+There are no fractions in modular arithmetic, so instead of dividing by <code>a</code>, you multiply by the <em>inverse</em> of <code>a</code>: the number <code>i</code> where <code>a * i</code> is 1 modulo <code>p</code>.
+That&#39;s what <code>inverse()</code> is for.</p>
+<p>This code skips one edge case.
+If you add <code>(2, 12)</code> and <code>(2, 31)</code>, the line is vertical and never hits the curve a third time.
+<a href="https://crypto.stanford.edu/pbc/notes/elliptic/group.html">The result is a special &quot;zero&quot; point called the <em>point at infinity</em></a>.
+This post never adds such a pair, so I left it out to keep <code>add()</code> short.</p>
+<h2 id="how-multiplying-points-works">How Multiplying Points Works</h2>
+<p><code>multiply(k, G)</code> is the doubling approach written as a recursive function: compute half of <code>k * G</code>, add that half to itself, and add one more <code>G</code> if <code>k</code> is odd.
+For example, <code>multiply(30, G)</code> computes <code>G</code>, <code>3 * G</code>, <code>7 * G</code>, <code>15 * G</code>, and finally <code>30 * G</code>.
+That&#39;s 7 calls to <code>add()</code>, versus 29 if you added <code>G</code> one copy at a time.</p>
+<p>Because the curve is so small, you can print <code>k * G</code> for every possible <code>k</code>.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> k = <span class="hljs-number">1</span>; k &lt; n; k++) {
+  <span class="hljs-keyword">const</span> { x, y } = multiply(k, G);
+  <span class="hljs-built_in">console</span>.log(<span class="hljs-string">`<span class="hljs-subst">${k}</span> * G = (<span class="hljs-subst">${x}</span>, <span class="hljs-subst">${y}</span>)`</span>);
+}</code></pre>
+<p>Here are the first few lines of output:</p>
+<pre><code>1 * G = (2, 12)
+2 * G = (7, 7)
+3 * G = (35, 21)
+4 * G = (21, 18)
+5 * G = (12, 12)
+6 * G = (29, 31)
+7 * G = (25, 18)
+8 * G = (32, 40)</code></pre><p>The points jump around with no obvious pattern, even though each one is just the previous one plus <code>G</code>.
+That&#39;s why multiplication is hard to undo: looking at <code>(32, 40)</code> doesn&#39;t tell you that it&#39;s <code>8 * G</code>, or even whether it comes before or after <code>(25, 18)</code>.</p>
+<p>The 30 multiples of <code>G</code> also cover all 30 points on the curve exactly once.
+After that, <code>n * G</code> (<code>31 * G</code>) is the point at infinity and the cycle starts over, which is why the private key <code>k</code> is between 1 and <code>n - 1</code>.</p>
+<h2 id="breaking-ecc-with-a-quantum-computer">Breaking ECC With a Quantum Computer</h2>
+<p><a href="https://arxiv.org/abs/quant-ph/9508027">Shor&#39;s Algorithm</a> is best known for factoring large numbers efficiently on a quantum computer, which breaks RSA.
+Factoring doesn&#39;t directly help with the elliptic curve discrete logarithm problem.
+But the quantum part of Shor&#39;s Algorithm doesn&#39;t actually factor anything: it finds the <em>period</em> of a function, meaning how far you can shift the inputs before the outputs repeat.
+Factoring is one problem you can solve by finding a period.
+You can also get <code>k</code> from <code>k * G</code>.</p>
+<p>So let&#39;s presume you can find periods efficiently.
+To break ECC, you need a function whose period gives away <code>k</code>.
+Here&#39;s one that only uses public information: <code>G</code> and someone else&#39;s public key.</p>
+<pre><code class="language-javascript"><span class="hljs-keyword">const</span> secretK = <span class="hljs-number">20</span>; <span class="hljs-comment">// Pretend you don't know this</span>
+<span class="hljs-keyword">const</span> targetKey = multiply(secretK, G);
+<span class="hljs-keyword">const</span> f = (a, b) =&gt; add(multiply(a, G), multiply(b, targetKey));
+
+<span class="hljs-built_in">console</span>.log(f(<span class="hljs-number">5</span>, <span class="hljs-number">3</span>));
+<span class="hljs-built_in">console</span>.log(f(<span class="hljs-number">5</span> + secretK, <span class="hljs-number">2</span>));
+<span class="hljs-built_in">console</span>.log(f(<span class="hljs-number">5</span> + <span class="hljs-number">2</span> * secretK, <span class="hljs-number">1</span>));</code></pre>
+<p>All three print the same point:</p>
+<pre><code>{ x: 35, y: 21 }
+{ x: 35, y: 21 }
+{ x: 35, y: 21 }</code></pre><p>Every time <code>a</code> goes up by <code>secretK</code> and <code>b</code> goes down by 1, you add <code>secretK</code> copies of <code>G</code> and remove one copy of <code>targetKey</code>.
+But <code>targetKey</code> is <code>secretK</code> copies of <code>G</code>, so the two changes cancel out.
+In other words, the period of <code>f()</code> is the private key.</p>
+<p>So if you had a black box <code>shor()</code> that finds periods, breaking ECC would take just a few lines.
+There&#39;s one wrinkle: Shor&#39;s Algorithm doesn&#39;t output the period directly.
+It outputs a random pair of numbers <code>c</code> and <code>d</code> with one guarantee: <code>c * a + d * b</code> modulo <code>n</code> is the same for any two inputs <code>a</code>, <code>b</code> where <code>f()</code> gives the same output.
+In other words, the <em>frequency</em> of the function.</p>
+<p>That guarantee is enough to find <code>k</code>.
+For example, <code>f(5, 3)</code> and <code>f(25, 2)</code> give the same output, so <code>5c + 3d</code> must equal <code>25c + 2d</code>.
+That simplifies to <code>d = 20c</code>, and 20 is the private key.
+In general, <code>d</code> is <code>c * k</code> modulo <code>n</code>, so dividing <code>d</code> by <code>c</code> modulo <code>n</code> gives you <code>k</code>.
+If you get <code>c = 0</code>, you can&#39;t divide, so you run the algorithm again.</p>
+<p>Why modulo <code>n</code> rather than <code>p</code>?
+<code>p</code> is for the <code>x</code> and <code>y</code> coordinates of points.
+But <code>a</code>, <code>b</code>, and <code>k</code> count copies of <code>G</code>, and copies of <code>G</code> wrap around at <code>n</code>: <code>n * G</code> is the point at infinity, so <code>(n + 1) * G</code> is just <code>G</code> again.</p>
+<p>The <code>shor()</code> below is a classical stand-in: it uses brute force to find the period, which is only possible because this curve is tiny, and then returns a random <code>c</code> and <code>d</code> like the real algorithm would.</p>
+<pre><code class="language-javascript"><span class="hljs-comment">// Black box: returns a random pair `c`, `d` where `d` is `c * r` modulo n,</span>
+<span class="hljs-comment">// and `r` is the period: `f(a + r, b - 1)` equals `f(a, b)`.</span>
+<span class="hljs-comment">// This is a classical algorithm, not a real implementation of Shor - treat</span>
+<span class="hljs-comment">// this as an "oracle" for quantum Shor's algorithm.</span>
+<span class="hljs-function"><span class="hljs-keyword">function</span> <span class="hljs-title">shor</span>(<span class="hljs-params">f</span>) </span>{
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> r = <span class="hljs-number">1</span>; r &lt; n; r++) {
+    <span class="hljs-keyword">if</span> (<span class="hljs-built_in">JSON</span>.stringify(f(<span class="hljs-number">5</span> + r, <span class="hljs-number">2</span>)) === <span class="hljs-built_in">JSON</span>.stringify(f(<span class="hljs-number">5</span>, <span class="hljs-number">3</span>))) {
+      <span class="hljs-keyword">const</span> c = <span class="hljs-number">1</span> + <span class="hljs-built_in">Math</span>.floor(<span class="hljs-built_in">Math</span>.random() * (n - <span class="hljs-number">1</span>));
+      <span class="hljs-keyword">return</span> { c, d: (c * r) % n };
+    }
+  }
+}
+
+<span class="hljs-keyword">const</span> { c, d } = shor(f);
+<span class="hljs-built_in">console</span>.log({ c, d });
+
+<span class="hljs-comment">// `base` to the power of `e` modulo n, using the same doubling trick as `multiply()`</span>
+<span class="hljs-function"><span class="hljs-keyword">function</span> <span class="hljs-title">power</span>(<span class="hljs-params">base, e</span>) </span>{
+  <span class="hljs-keyword">if</span> (e === <span class="hljs-number">1</span>) <span class="hljs-keyword">return</span> base;
+  <span class="hljs-keyword">const</span> half = power(base, <span class="hljs-built_in">Math</span>.floor(e / <span class="hljs-number">2</span>));
+  <span class="hljs-keyword">const</span> squared = (half * half) % n;
+  <span class="hljs-keyword">return</span> e % <span class="hljs-number">2</span> === <span class="hljs-number">0</span> ? squared : (squared * base) % n;
+}
+
+<span class="hljs-comment">// Divide `d` by `c` modulo n. `c` to the power of `n - 2` is the inverse of `c`.</span>
+<span class="hljs-comment">// See Fermat's little theorem: https://en.wikipedia.org/wiki/Fermat%27s_little_theorem</span>
+<span class="hljs-keyword">const</span> recoveredK = (d * power(c, n - <span class="hljs-number">2</span>)) % n;
+<span class="hljs-built_in">console</span>.log(<span class="hljs-string">'Recovered k:'</span>, recoveredK);</code></pre>
+<p>I got the following output. Your <code>c</code> and <code>d</code> will likely be different, because <code>c</code> is random, but you&#39;ll always recover the same <code>k</code>.</p>
+<pre><code>{ c: 2, d: 9 }
+Recovered k: 20</code></pre><p>Notice that <code>shor()</code> never looks at <code>secretK</code>, only at <code>f()</code>, which anyone can compute from public information.
+To divide <code>d</code> by <code>c</code> modulo <code>n</code>, you multiply <code>d</code> by the <em>inverse</em> of <code>c</code>: the number you multiply <code>c</code> by to get 1 modulo <code>n</code>.
+Because <code>n</code> is prime, the inverse of <code>c</code> is <code>c</code> to the power of <code>n - 2</code> modulo <code>n</code> (<a href="https://en.wikipedia.org/wiki/Fermat%27s_little_theorem">Fermat&#39;s little theorem</a>).
+In the above output, 2<sup>29</sup> modulo 31 is 16.
+So <code>k</code> is <code>9 * 16 = 144</code>, which is 20 modulo 31.</p>
+<p><code>power()</code> computes <code>c</code> to the power of <code>n - 2</code> with the same doubling trick that <code>multiply()</code> uses: square instead of double, and multiply by <code>c</code> instead of adding <code>G</code>.
+That takes at most 2 multiplications per bit of <code>n</code>, so about 500 multiplications for a 256-bit <code>n</code>.
+Trying every <code>k</code> until <code>c * k</code> is <code>d</code> modulo <code>n</code> would take up to <code>n</code> steps instead, which is about 2<sup>256</sup> for a 256-bit <code>n</code>.</p>
+<p>In other words, solving for <code>k</code> takes as many steps as in the number of bits in <code>n</code> (polynomial time).</p>
+<p>On a classical computer, searching for the period doesn&#39;t help because searching for the period is not easier than searching for <code>k</code>.
+However, presuming a quantum computer which can run <code>shor()</code> in polynomial time, you can do the rest of the work to crack ECC in polynomial time on a non-quantum computer.</p>
+<p>That&#39;s also why switching to a bigger curve isn&#39;t a long term fix.
+Post-quantum algorithms like <a href="https://csrc.nist.gov/pubs/fips/203/final">ML-KEM</a> instead rely on different math problems, where there&#39;s no known period to find.</p>
+<h2 id="moving-on">Moving On</h2>
+<p>ECC sounds intimidating, but the fundamentals are just basic math.
+A private key is a number, and a public key is a pair of points <code>x, y</code>.</p>
+<p>The curves that secure real data work the same way, just with a much larger <code>p</code>.
+Real implementations also need to handle big integers, the point at infinity, and <a href="https://en.wikipedia.org/wiki/Timing_attack">timing attacks</a>, so stick to <a href="https://nodejs.org/api/crypto.html">Node&#39;s built-in <code>crypto</code> module</a> for production code.</p>
+</div><footer class="post-footer"><p>Found a typo or error? Open up a pull request! This post is
+available as markdown on&nbsp;<a href="https://github.com/vkarpov15/thecodebarbarian.com/blob/master/lib/posts/20261215_ecc_from_scratch.md">GitHub</a></p><p class="post-share"><span>Share</span><a href="https://twitter.com/share?url=http%3A%2F%2Fwww.thecodebarbarian.com%2Fecc-from-scratch-in-nodejs.html&amp;via=code_barbarian">Twitter</a><a href="https://www.facebook.com/sharer/sharer.php?u=http%3A%2F%2Fwww.thecodebarbarian.com%2Fecc-from-scratch-in-nodejs.html">Facebook</a><a href="#disqus_thread">Comments</a></p></footer><div id="disqus_thread"></div><script type="text/javascript">/* * * CONFIGURATION VARIABLES: EDIT BEFORE PASTING INTO YOUR WEBPAGE * * */
+var disqus_shortname = 'codebarbarian'; // required: replace example with your forum shortname
+
+/* * * DON'T EDIT BELOW THIS LINE * * */
+(function() {
+    var dsq = document.createElement('script'); dsq.type = 'text/javascript'; dsq.async = true;
+    dsq.src = '//' + disqus_shortname + '.disqus.com/embed.js';
+    (document.getElementsByTagName('head')[0] || document.getElementsByTagName('body')[0]).appendChild(dsq);
+})();</script><noscript>Please enable JavaScript to view the <a href="http://disqus.com/?ref_noscript">comments powered by Disqus.</a></noscript><a class="dsq-brlink" href="http://disqus.com">comments powered by <span class="logo-disqus">Disqus</span></a></article><nav class="post-toc" aria-label="On this page"><h2 class="post-toc-label">On this page</h2><ol class="post-toc-list"><li><a href="#the-curve">The Curve</a></li><li><a href="#what-is-ecc">What Is ECC?</a></li><li><a href="#how-adding-points-works">How Adding Points Works</a></li><li><a href="#how-multiplying-points-works">How Multiplying Points Works</a></li><li><a href="#breaking-ecc-with-a-quantum-computer">Breaking ECC With a Quantum Computer</a></li><li><a href="#moving-on">Moving On</a></li></ol></nav></div><link rel="stylesheet" href="/style/inlinecpc.css"><script type="text/javascript" src="/js/copy-code.js"></script><script type="text/javascript" src="/js/post-toc.js"></script></main><footer class="site-footer"><div class="site-footer-inner"><span>Written by Valeri Karpov</span><span class="site-footer-links"><a href="https://www.twitter.com/code_barbarian">Twitter</a><a href="https://www.github.com/vkarpov15">GitHub</a><a href="/feed.xml">RSS</a><a href="/ebooks.html">Ebooks</a></span></div></footer></body></html>
